@@ -17,6 +17,10 @@ type Service interface {
 	MergePR(ctx context.Context, prID string) (*domain.PullRequest, []string, error)
 	ReassignReviewer(ctx context.Context, prID, oldReviewerID string) (*domain.PullRequest, string, []string, error)
 	ListPRsByReviewer(ctx context.Context, reviewerID string) ([]domain.PullRequestShort, error)
+
+	GetReviewerStats(ctx context.Context) ([]domain.ReviewerStats, error)
+
+	BulkDeactivateTeam(ctx context.Context, teamName string) (domain.BulkDeactivateResult, error)
 }
 
 type service struct {
@@ -32,6 +36,10 @@ func NewService(repo Repository, teamRepo teamService.Repository) Service {
 		teamRepo: teamRepo,
 		rnd:      rand.New(src),
 	}
+}
+
+func (s *service) GetReviewerStats(ctx context.Context) ([]domain.ReviewerStats, error) {
+	return s.repo.GetReviewerStats(ctx)
 }
 
 func (s *service) CreatePRWithAutoReviewers(
@@ -165,6 +173,70 @@ func (s *service) ReassignReviewer(
 
 func (s *service) ListPRsByReviewer(ctx context.Context, reviewerID string) ([]domain.PullRequestShort, error) {
 	return s.repo.ListPRsByReviewer(ctx, reviewerID)
+}
+
+func (s *service) BulkDeactivateTeam(ctx context.Context, teamName string) (domain.BulkDeactivateResult, error) {
+	res := domain.BulkDeactivateResult{
+		TeamName: teamName,
+	}
+
+	users, err := s.teamRepo.ListActiveTeamMembers(ctx, teamName)
+	if err != nil {
+		return res, err
+	}
+	if len(users) == 0 {
+		return res, nil
+	}
+
+	for _, u := range users {
+		if _, err := s.teamRepo.SetUserActive(ctx, u.ID, false); err != nil {
+			return res, err
+		}
+		res.DeactivatedUsers++
+
+		// все PR, где он был ревьювером
+		prs, err := s.repo.ListPRsByReviewer(ctx, u.ID)
+		if err != nil {
+			return res, err
+		}
+
+		for _, prShort := range prs {
+			// по условию: менять ревьюверов после MERGED нельзя
+			if prShort.Status == domain.PRStatusMerged {
+				continue
+			}
+
+			pr, reviewerIDs, err := s.repo.GetByID(ctx, prShort.ID)
+			if err != nil {
+				return res, err
+			}
+
+			exclude := make([]string, 0, len(reviewerIDs)+2)
+			exclude = append(exclude, u.ID, pr.AuthorID)
+			exclude = append(exclude, reviewerIDs...)
+
+			candidates, err := s.teamRepo.ListActiveTeamMembersExcept(ctx, u.TeamName, exclude)
+			if err != nil {
+				return res, err
+			}
+
+			if len(candidates) == 0 {
+
+				if err := s.repo.RemoveReviewer(ctx, pr.ID, u.ID); err != nil {
+					return res, err
+				}
+			} else {
+				newReviewer := s.chooseRandomReviewers(candidates, 1)[0]
+				if err := s.repo.ReplaceReviewer(ctx, pr.ID, u.ID, newReviewer.ID); err != nil {
+					return res, err
+				}
+			}
+
+			res.UpdatedPRs++
+		}
+	}
+
+	return res, nil
 }
 
 func containsString(list []string, target string) bool {

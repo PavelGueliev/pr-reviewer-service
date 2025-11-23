@@ -20,6 +20,8 @@ type Repository interface {
 	GetUserByID(ctx context.Context, userID string) (*domain.User, error)
 
 	ListActiveTeamMembersExcept(ctx context.Context, teamName string, exclude []string) ([]domain.User, error)
+
+	ListActiveTeamMembers(ctx context.Context, teamName string) ([]domain.User, error)
 }
 
 type repository struct {
@@ -112,6 +114,16 @@ func (r *repository) ListActiveTeamMembersExcept(ctx context.Context, teamName s
 
 	var users []domain.User
 	if err := q.Find(&users).Error; err != nil {
+		return nil, err
+	}
+	return users, nil
+}
+
+func (r *repository) ListActiveTeamMembers(ctx context.Context, teamName string) ([]domain.User, error) {
+	var users []domain.User
+	if err := r.db.WithContext(ctx).
+		Where("team_name = ? AND is_active = TRUE", teamName).
+		Find(&users).Error; err != nil {
 		return nil, err
 	}
 	return users, nil

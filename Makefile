@@ -1,10 +1,9 @@
 ifneq (,$(wildcard .env))
-	include .env
-	# экспортируем все ключи из .env в окружение make
-	export $(shell sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env)
+include .env
 endif
 
-MIGRATE = migrate -path ./migrations -database "$(DB_DSN)"
+
+MIGRATE := migrate -path ./migrations -database "$(DB_DSN)"
 
 migrate-new:
 	migrate create -ext sql -dir ./migrations ${NAME}

@@ -1,10 +1,11 @@
 package main
 
 import (
+	"log"
+
 	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
-	"log"
 
 	"pr-reviewer-service/internal/db"
 	"pr-reviewer-service/internal/handlers"
@@ -32,12 +33,10 @@ func main() {
 	userRepo := userService.NewRepository(database)
 	prRepo := pullRequestService.NewRepository(database)
 
-	// Services (имена подгони под свои service.go)
 	teamSvc := teamService.NewService(teamRepo)
 	userSvc := userService.NewService(userRepo)
 	prSvc := pullRequestService.NewService(prRepo, teamRepo)
 
-	// Handlers (подгони сигнатуры под свои файлы в internal/handlers)
 	teamHandler := handlers.NewTeamHandler(teamSvc)
 	userHandler := handlers.NewUserHandler(userSvc, prSvc)
 	prHandler := handlers.NewPullRequestServiceHandler(prSvc)
@@ -46,7 +45,9 @@ func main() {
 	e := echo.New()
 	e.Use(middleware.Logger())
 	e.Use(middleware.Recover())
-
+	handlers.RegisterStatsRoutes(e, prSvc)
+	handlers.RegisterTeamBulkRoutes(e, prSvc)
+	handlers.RegisterHealthRoutes(e, database)
 	// Teams API
 	strictTeams := teamApi.NewStrictHandler(teamHandler, nil)
 	teamApi.RegisterHandlers(e, strictTeams)

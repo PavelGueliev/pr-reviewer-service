@@ -20,6 +20,10 @@ type Repository interface {
 	ReplaceReviewer(ctx context.Context, prID, oldID, newID string) error
 
 	ListPRsByReviewer(ctx context.Context, reviewerID string) ([]domain.PullRequestShort, error)
+
+	GetReviewerStats(ctx context.Context) ([]domain.ReviewerStats, error)
+
+	RemoveReviewer(ctx context.Context, prID, reviewerID string) error
 }
 
 type repository struct {
@@ -45,7 +49,6 @@ func (r *repository) Exists(ctx context.Context, id string) (bool, error) {
 	return count > 0, nil
 }
 
-// возвращает PR и список reviewerIDs
 func (r *repository) GetByID(ctx context.Context, id string) (*domain.PullRequest, []string, error) {
 	var pr domain.PullRequest
 	if err := r.db.WithContext(ctx).
@@ -87,12 +90,14 @@ func (r *repository) SetReviewers(ctx context.Context, prID string, reviewerIDs 
 		return tx.Error
 	}
 
+	// удалить старые
 	if err := tx.Where("pull_request_id = ?", prID).
 		Delete(&domain.PullRequestReviewer{}).Error; err != nil {
 		tx.Rollback()
 		return err
 	}
 
+	// вставить новые
 	for _, uid := range reviewerIDs {
 		row := domain.PullRequestReviewer{
 			PullRequestID: prID,
@@ -131,6 +136,12 @@ func (r *repository) ReplaceReviewer(ctx context.Context, prID, oldID, newID str
 	return tx.Commit().Error
 }
 
+func (r *repository) RemoveReviewer(ctx context.Context, prID, reviewerID string) error {
+	return r.db.WithContext(ctx).
+		Where("pull_request_id = ? AND user_id = ?", prID, reviewerID).
+		Delete(&domain.PullRequestReviewer{}).Error
+}
+
 func (r *repository) ListPRsByReviewer(ctx context.Context, reviewerID string) ([]domain.PullRequestShort, error) {
 	type row struct {
 		PullRequestID   string
@@ -160,4 +171,30 @@ func (r *repository) ListPRsByReviewer(ctx context.Context, reviewerID string) (
 	}
 
 	return result, nil
+}
+
+func (r *repository) GetReviewerStats(ctx context.Context) ([]domain.ReviewerStats, error) {
+	type row struct {
+		UserID string `gorm:"column:user_id"`
+		Count  int64  `gorm:"column:cnt"`
+	}
+
+	var rows []row
+	if err := r.db.WithContext(ctx).
+		Table("pull_request_reviewers").
+		Select("user_id, COUNT(*) AS cnt").
+		Group("user_id").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	stats := make([]domain.ReviewerStats, 0, len(rows))
+	for _, rr := range rows {
+		stats = append(stats, domain.ReviewerStats{
+			UserID:      rr.UserID,
+			ReviewCount: rr.Count,
+		})
+	}
+
+	return stats, nil
 }

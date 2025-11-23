@@ -36,6 +36,7 @@ func (s *service) CreateTeamWithMembers(ctx context.Context, teamName string, me
 		return nil, domain.NewDomainError(domain.ErrorCodeTeamExists, "team_name already exists")
 	}
 
+	// TeamMember -> User
 	users := make([]domain.User, 0, len(members))
 	for _, m := range members {
 		users = append(users, domain.User{
